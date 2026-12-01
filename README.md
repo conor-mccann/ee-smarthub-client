@@ -29,12 +29,14 @@ import asyncio
 import aiohttp
 from ee_smarthub import SmartHubClient
 
+
 async def main():
     async with aiohttp.ClientSession() as session:
         client = SmartHubClient("192.168.1.1", "your-password", session)
         hosts = await client.get_hosts()
         for host in hosts:
             print(f"{host.name:30s} {host.ip_address:15s} {host.mac_address}")
+
 
 asyncio.run(main())
 ```
