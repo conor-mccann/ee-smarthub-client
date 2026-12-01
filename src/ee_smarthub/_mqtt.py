@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 async def check_credentials(
     hostname: str, password: str, *, timeout: float = DEFAULT_TIMEOUT
 ) -> None:
-    """Connect and immediately disconnect to verify the router is reachable and password is correct.
+    """Connect and immediately disconnect to check the router and password.
 
     Raises AuthenticationError on bad credentials, CommunicationError on network failure.
     """
