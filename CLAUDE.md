@@ -32,7 +32,7 @@ The library uses a short-lived connection model — open, fetch, close. No persi
 1. **Serial Number Fetch**: HTTPS GET to `{ROUTER_URL}/config.json`
 2. **MQTT Connection**: WebSocket connection to router on port 443
 3. **Authentication**: Authenticate with router password
-4. **USP Request**: Send protobuf-encoded Get request for `Device.Hosts.Host.*`
+4. **USP Request**: Send one protobuf-encoded Get request for `Device.Hosts.Host.` and the network map, `Device.IEEE1905.AL.NetworkTopology.` (the map sets `Host.connected`; `get_hosts()` raises `ProtocolError` if the map is unusable)
 5. **Response Parsing**: Extract device parameters from protobuf response
 6. **Disconnect**: Close connection immediately after response
 

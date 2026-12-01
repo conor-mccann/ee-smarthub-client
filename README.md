@@ -29,12 +29,14 @@ import asyncio
 import aiohttp
 from ee_smarthub import SmartHubClient
 
+
 async def main():
     async with aiohttp.ClientSession() as session:
         client = SmartHubClient("192.168.1.1", "your-password", session)
         hosts = await client.get_hosts()
         for host in hosts:
             print(f"{host.name:30s} {host.ip_address:15s} {host.mac_address}")
+
 
 asyncio.run(main())
 ```
@@ -65,11 +67,14 @@ Each `Host` object contains:
 | `user_friendly_name` | `str`            | User-assigned name (BT vendor extension)             |
 | `name`               | `str` (property) | Best available name (user-friendly > hostname > MAC) |
 | `active`             | `bool`           | Router's `Active` flag (can stay set after leaving)  |
-| `connected`          | `bool`           | False if the router reports no link for the device   |
+| `connected`          | `bool`           | Whether the device is in the router's network map    |
+| `online`             | `bool` (property) | `active` and `connected`: on the network now         |
 | `interface_type`     | `str`            | Connection type (e.g. "Wi-Fi", "Ethernet")           |
 | `frequency_band`     | `str \| None`    | Wi-Fi band (e.g. "2.4GHz", "5GHz")                   |
 | `bytes_sent`         | `int`            | Total bytes sent                                     |
 | `bytes_received`     | `int`            | Total bytes received                                 |
+
+`get_hosts()` reads the host table and the network map in one request. It raises `ProtocolError` if the router can't provide a usable map, as `active` alone can't tell whether a device has left.
 
 ## How It Works
 
@@ -78,7 +83,7 @@ The library implements the [User Services Platform (USP)](https://usp.technology
 1. Fetch serial number - HTTPS GET to `{ROUTER_URL}/config.json`
 2. Connect to MQTT - WebSocket connection to router on port 443
 3. Authenticate with router password
-4. Send USP request - Protobuf-encoded Get request for `Device.Hosts.Host.*`
+4. Send USP request - Protobuf-encoded Get request for the host table (`Device.Hosts.Host.`) and the network map (`Device.IEEE1905.AL.NetworkTopology.`) together
 5. Parse response - Extract device parameters from protobuf response
 6. Disconnect - Close connection (short-lived connection model)
 

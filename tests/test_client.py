@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
+from usp_builders import host_entry, neighbor, usp_error, usp_response
 
 from ee_smarthub.client import SmartHubClient
 from ee_smarthub.exceptions import (
@@ -9,7 +10,8 @@ from ee_smarthub.exceptions import (
     CommunicationError,
     ProtocolError,
 )
-from ee_smarthub.models import Host
+from ee_smarthub.proto.usp import Msg
+from ee_smarthub.proto.usp_record import Record
 
 _SERIAL = "CP2231TEST"
 
@@ -91,18 +93,9 @@ async def test_validate_connection_auth_failure():
         await client.validate_connection()
 
 
-@pytest.mark.asyncio
-async def test_get_hosts():
-    raw_response = b"\x01\x02\x03"
-    expected_hosts = [
-        Host(
-            mac_address="AA:BB:CC:DD:EE:FF", hostname="phone", ip_address="192.168.1.10"
-        )
-    ]
-
-    session = MagicMock()
-    client = SmartHubClient("192.168.1.1", "secret", session)
-
+async def _get_hosts(response):
+    """Run get_hosts() with the router's reply to the one request it makes."""
+    client = SmartHubClient("192.168.1.1", "secret", MagicMock())
     with (
         patch.object(
             client, "_fetch_serial", new_callable=AsyncMock, return_value=_SERIAL
@@ -110,24 +103,74 @@ async def test_get_hosts():
         patch(
             "ee_smarthub.client.send_request",
             new_callable=AsyncMock,
-            return_value=raw_response,
+            side_effect=[response],
         ) as mock_send,
-        patch(
-            "ee_smarthub.client.build_get_request", return_value=("mid", b"\xaa\xbb")
-        ) as mock_build,
-        patch(
-            "ee_smarthub.client.parse_get_response", return_value=expected_hosts
-        ) as mock_parse,
     ):
         hosts = await client.get_hosts()
+    return hosts, mock_send
 
-    assert hosts == expected_hosts
 
-    mock_build.assert_called_once_with(_SERIAL, "Device.Hosts.Host.")
-    mock_send.assert_called_once_with(
-        "192.168.1.1", "secret", _SERIAL, b"\xaa\xbb", "mid", timeout=10.0
+def _requested_paths(send_call) -> list[str]:
+    record = Record().parse(send_call.args[3])
+    msg = Msg().parse(record.no_session_context.payload)
+    return list(msg.body.request.get.param_paths)
+
+
+@pytest.mark.asyncio
+async def test_get_hosts_asks_for_hosts_and_map_in_one_request():
+    reply = usp_response(
+        host_entry(1, {"PhysAddress": "AA:BB:CC:DD:EE:01", "Active": "1"}),
+        host_entry(2, {"PhysAddress": "AA:BB:CC:DD:EE:02", "Active": "1"}),
+        host_entry(3, {"PhysAddress": "AA:BB:CC:DD:EE:03", "Active": "0"}),
+        neighbor("aa:bb:cc:dd:ee:01"),
+        neighbor("AA:BB:CC:DD:EE:03", index=2),
     )
-    mock_parse.assert_called_once_with(raw_response)
+
+    hosts, mock_send = await _get_hosts(reply)
+
+    assert [(h.active, h.connected) for h in hosts] == [
+        (True, True),
+        (True, False),  # the departed phone: still active, not in the map
+        (False, True),
+    ]
+    mock_send.assert_awaited_once()
+    assert _requested_paths(mock_send.call_args) == [
+        "Device.Hosts.Host.",
+        "Device.IEEE1905.AL.NetworkTopology.",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        usp_response(host_entry(1, {"PhysAddress": "AA:BB:CC:DD:EE:01"})),
+        usp_error(7012, "Invalid path"),
+        b"\xff\xff\xff",
+    ],
+    ids=["no-map", "rejected", "garbage"],
+)
+async def test_get_hosts_requires_a_usable_response(reply):
+    with pytest.raises(ProtocolError):
+        await _get_hosts(reply)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [CommunicationError, AuthenticationError])
+async def test_get_hosts_transport_errors_propagate(error):
+    client = SmartHubClient("192.168.1.1", "secret", MagicMock())
+    with (
+        patch.object(
+            client, "_fetch_serial", new_callable=AsyncMock, return_value=_SERIAL
+        ),
+        patch(
+            "ee_smarthub.client.send_request",
+            new_callable=AsyncMock,
+            side_effect=error("no"),
+        ),
+        pytest.raises(error),
+    ):
+        await client.get_hosts()
 
 
 @pytest.mark.asyncio

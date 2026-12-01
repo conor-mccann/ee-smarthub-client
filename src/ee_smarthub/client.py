@@ -5,7 +5,12 @@ import logging
 import aiohttp
 
 from ._mqtt import DEFAULT_TIMEOUT, check_credentials, send_request
-from ._usp import HOST_PATH, build_get_request, parse_get_response
+from ._usp import (
+    HOST_PATH,
+    TOPOLOGY_PATH,
+    build_get_request,
+    parse_hosts_response,
+)
 from .exceptions import CommunicationError, ProtocolError
 from .models import Host
 
@@ -52,9 +57,16 @@ class SmartHubClient:
         return serial
 
     async def get_hosts(self) -> list[Host]:
-        """Fetch the list of connected hosts from the router."""
+        """Fetch the list of hosts known to the router.
+
+        The host table and the router's network map are requested together.
+        ``Host.connected`` is whether a host is in the map, as the host table's
+        own ``active`` flag can stay set after a device has left.
+
+        Raises ProtocolError if the router can't provide a usable network map.
+        """
         serial = await self._fetch_serial()
-        msg_id, request = build_get_request(serial, HOST_PATH)
+        msg_id, request = build_get_request(serial, HOST_PATH, TOPOLOGY_PATH)
         response = await send_request(
             self._hostname,
             self._password,
@@ -63,7 +75,7 @@ class SmartHubClient:
             msg_id,
             timeout=self._timeout,
         )
-        hosts = parse_get_response(response)
+        hosts = parse_hosts_response(response)
         logger.debug("Fetched %d host(s) from router", len(hosts))
         return hosts
 
